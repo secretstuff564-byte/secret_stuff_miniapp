@@ -1,262 +1,179 @@
-from flask import Flask, render_template, abort, redirect, url_for, request, jsonify
-import pandas as pd
 import json
-from openpyxl import load_workbook
+import os
+import re
+import secrets
+import hashlib
+import orders
+import controls
+import time
+from datetime import timedelta
+
+from flask import Flask, abort, flash, redirect, render_template, request, send_from_directory, session
+
+import bot
+from catalog import (CATEGORIES, DATA, DEFAULTS, catalog, database, initialize, description,
+                     parse_stock, read, save, stock_text)
 
 app = Flask(__name__)
+app.json.sort_keys = False
+app.config.update(SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
+                  SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=bot.URL.startswith("https://"),
+                  MAX_CONTENT_LENGTH=1024*1024, PERMANENT_SESSION_LIFETIME=timedelta(hours=8))
+initialize()
+orders.setup()
 
 
-# ===== ФИЛЬТР ДЛЯ ФОРМАТИРОВАНИЯ ЦЕН =====
-@app.template_filter('to_locale')
-def to_locale(value):
+def revision(p):
+    raw=json.dumps({k:v for k,v in p.items() if k!="id"},sort_keys=True,ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+@app.post("/api/order")
+def order():
+    data=request.get_json()
+    if not isinstance(data,dict):
+        abort(400)
     try:
-        return f"{int(value):,}".replace(',', ' ')
-    except (ValueError, TypeError):
-        return value
+        if data.get("lines") is not None and not os.getenv("ADMIN_PASSWORD"):
+            return {"error":"Оформление доступно через менеджера"},409
+        client=hashlib.sha256((app.secret_key+(request.remote_addr or "")+request.user_agent.string).encode()).hexdigest()
+        result=orders.request_order(data.get("token"),data.get("lines"),client)
+    except ValueError as exc:
+        return {"error":str(exc)},409
+    return {"order":result}
 
 
-EXCEL_PATH = 'products.xlsx'
-
-
-def load_products():
-    df = pd.read_excel(EXCEL_PATH)
-    df = df.dropna(subset=['id'])
-    df['id'] = df['id'].astype(int)
-    products = df.to_dict(orient='records')
-
-    for p in products:
-        # --- Обработка images ---
-        if isinstance(p['images'], str):
-            p['images'] = [img.strip() for img in p['images'].split(',') if img.strip()]
-        else:
-            p['images'] = []
-
-        # --- lookbook_images ---
-        lookbook_str = p.get('lookbook_images', '')
-        if isinstance(lookbook_str, str) and lookbook_str.strip():
-            p['lookbook_images'] = [img.strip() for img in lookbook_str.split(',') if img.strip()]
-        else:
-            p['lookbook_images'] = []
-
-        # --- variants ---
-        variants_str = p.get('variants', '{}')
-        if isinstance(variants_str, str) and variants_str.strip():
-            try:
-                p['variants'] = json.loads(variants_str)
-            except:
-                p['variants'] = {}
-        else:
-            p['variants'] = {}
-
-        # Для обратной совместимости
-        if not p['variants'] and 'sizes_stock' in p and pd.notna(p['sizes_stock']):
-            old_sizes = {}
-            sizes_str = p['sizes_stock']
-            if isinstance(sizes_str, str):
-                for part in sizes_str.split(','):
-                    part = part.strip()
-                    if ':' in part:
-                        size, stock = part.split(':', 1)
-                        try:
-                            old_sizes[size.strip()] = int(stock.strip())
-                        except:
-                            pass
-            if old_sizes:
-                p['variants'] = {"": old_sizes}
-
-        # --- has_non_one_size ---
-        if p.get('variants'):
-            has_non_one_size = any(
-                size != 'one_size'
-                for sizes in p['variants'].values()
-                for size in sizes.keys()
-            )
-            p['has_non_one_size'] = has_non_one_size
-        else:
-            p['has_non_one_size'] = False
-
-        # --- description ---
-        if 'description' not in p or pd.isna(p['description']):
-            p['description'] = ''
-
-        # --- featured ---
-        featured_val = p.get('featured')
-        if pd.isna(featured_val):
-            p['featured'] = 0
-        else:
-            try:
-                p['featured'] = int(featured_val)
-            except (ValueError, TypeError):
-                p['featured'] = 0
-
-    return products
-
-
-products = load_products()
-
-# ===== СЛОВАРЬ НАЗВАНИЙ КАТЕГОРИЙ =====
-CATEGORY_NAMES = {
-    'footwear': 'Обувь',
-    't-shirts': 'Футболки',
-    'jeans': 'Джинсы',
-    'pants': 'Штаны',          # <-- ДОБАВЛЕНО
-    'hoodies': 'Худи',
-    'shorts': 'Шорты',
-    'puffer': 'Пуховики',
-    'windbreakers': 'Ветровки',
-    'bags': 'Сумки',
-    'accessories': 'Аксессуары',
-    'clothing': 'Одежда'
-}
-
-
-def get_products_by_category(category):
-    return [p for p in products if p.get('category', '').lower() == category.lower()]
-
-
-# ---------- МАРШРУТЫ ----------
-@app.route('/')
-def index():
-    featured_products = [p for p in products if p.get('featured', 0) == 1]
-    return render_template('index.html', products=featured_products)
-
-
-@app.route('/category/<string:cat>')
-def category(cat):
-    filtered = get_products_by_category(cat)
-    category_ru = CATEGORY_NAMES.get(cat, cat.capitalize())
-    return render_template('category.html', products=filtered, category=cat, category_ru=category_ru)
-
-
-@app.route('/clothing')
-def clothing():
-    return redirect(url_for('category', cat='clothing'))
-
-
-@app.route('/footwear')
-def footwear():
-    return redirect(url_for('category', cat='footwear'))
-
-
-@app.route('/bags')
-def bags():
-    return redirect(url_for('category', cat='bags'))
-
-
-@app.route('/accessories')
-def accessories():
-    return redirect(url_for('category', cat='accessories'))
-
-
-@app.route('/product/<int:product_id>')
-def product_detail(product_id):
-    product = next((p for p in products if p['id'] == product_id), None)
-    if not product:
+@app.get("/media/<name>")
+def media(name):
+    if not re.fullmatch("[a-f0-9]{32}.webp", name):
         abort(404)
-    return render_template('product.html', product=product)
+    return send_from_directory(DATA, name)
 
 
-@app.route('/cart')
-def cart():
-    return render_template('cart.html', products=products)
+@app.get("/")
+@app.get("/category/<cat>")
+@app.get("/product/<int:pid>")
+@app.get("/<any(cart,favorites,sale,clothing,footwear,bags,accessories,catalog):cat>")
+def shop(cat="", pid=None):
+    with database() as db:
+        products = catalog(db)
+        theme = read(db,"theme",DEFAULTS)
+    if pid is not None and not any(p["id"] == pid for p in products):
+        abort(404)
+    if cat and cat not in CATEGORIES and cat not in ("cart","favorites","catalog"):
+        abort(404)
+    return render_template("shop.html", products=products, theme=theme, cats=CATEGORIES, cat=cat, pid=pid,
+                           accept_orders=bool(os.getenv("ADMIN_PASSWORD")))
 
 
-@app.route('/favorites')
-def favorites():
-    return render_template('favorites.html', products=products)
-
-
-@app.route('/reload')
-def reload_products():
-    global products
-    products = load_products()
-    return 'Товары перезагружены из Excel'
-
-
-@app.route('/sale')
-def sale():
-    sale_products = [p for p in products if p.get('category', '').lower() == 'sale']
-    return render_template('sale.html', products=sale_products)
-
-
-# ===== МАРШРУТ ДЛЯ ОФОРМЛЕНИЯ ЗАКАЗА (ТОЛЬКО ОБНОВЛЕНИЕ ОСТАТКОВ) =====
-@app.route('/checkout', methods=['POST'])
-def checkout():
-    data = request.get_json()
-    if not data or 'cart' not in data:
-        return jsonify({'success': False, 'error': 'Нет данных корзины'}), 400
-
-    cart = data['cart']
-
+@app.post("/telegram")
+def telegram():
+    if not bot.TOKEN or len(bot.SECRET)<32 or not secrets.compare_digest(
+            request.headers.get("X-Telegram-Bot-Api-Secret-Token","").encode(),bot.SECRET.encode()):
+        abort(403)
     try:
-        # Загружаем книгу Excel с форматированием
-        wb = load_workbook(EXCEL_PATH)
-        ws = wb.active
-
-        # Находим колонки по заголовкам
-        headers = {}
-        for col in range(1, ws.max_column + 1):
-            cell_value = ws.cell(row=1, column=col).value
-            if cell_value:
-                headers[cell_value] = col
-
-        if 'id' not in headers or 'variants' not in headers:
-            return jsonify({'success': False, 'error': 'Не найдены нужные колонки'}), 400
-
-        id_col = headers['id']
-        variants_col = headers['variants']
-
-        # Обрабатываем каждый товар
-        for item in cart:
-            product_id = item['id']
-            color = item.get('color', '')
-            size = item.get('size', '')
-            quantity = item['quantity']
-
-            row_found = None
-            for row in range(2, ws.max_row + 1):
-                if ws.cell(row=row, column=id_col).value == product_id:
-                    row_found = row
-                    break
-
-            if row_found is None:
-                return jsonify({'success': False, 'error': f'Товар с id {product_id} не найден'}), 400
-
-            variants_cell = ws.cell(row=row_found, column=variants_col)
-            variants_str = variants_cell.value
-            if not variants_str:
-                return jsonify({'success': False, 'error': f'У товара {product_id} нет вариантов'}), 400
-
-            try:
-                variants = json.loads(variants_str)
-            except:
-                return jsonify({'success': False, 'error': f'Ошибка в формате variants для товара {product_id}'}), 400
-
-            if color not in variants:
-                return jsonify({'success': False, 'error': f'Цвет "{color}" не найден для товара {product_id}'}), 400
-            if size not in variants[color]:
-                return jsonify({'success': False, 'error': f'Размер "{size}" не найден для цвета "{color}" товара {product_id}'}), 400
-
-            current_stock = variants[color][size]
-            if current_stock < quantity:
-                return jsonify({'success': False, 'error': f'Недостаточно остатков для товара {product_id}, цвет {color}, размер {size}. Доступно: {current_stock}'}), 400
-
-            variants[color][size] -= quantity
-            variants_cell.value = json.dumps(variants, ensure_ascii=False)
-
-        wb.save(EXCEL_PATH)
-
-        # Перезагружаем глобальный список товаров
-        global products
-        products = load_products()
-
-        return jsonify({'success': True, 'message': 'Заказ оформлен, остатки обновлены'})
-
-    except PermissionError:
-        return jsonify({'success': False, 'error': 'Файл Excel занят. Закройте Excel и попробуйте снова.'}), 500
-    except Exception as e:
-        return jsonify({'success': False, 'error': f'Ошибка при обработке заказа: {str(e)}'}), 500
+        data=request.get_json()
+        if not isinstance(data,dict):
+            abort(400)
+        bot.handle(data)
+    except OSError:
+        return "Telegram unavailable", 502
+    return "ok"
 
 
-if __name__ == '__main__':
-    app.run(debug=True)
+@app.after_request
+def protect(response):
+    if request.path in ("/admin","/api/order"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+@app.route("/admin",methods=["GET","POST"])
+def admin():
+    tab=request.args.get("tab","orders")
+    if tab not in ("orders","stock","appearance","access"):
+        tab="orders"
+    password = os.getenv("ADMIN_PASSWORD","")
+    if not password:
+        return "Кабинет выключен. Укажите ADMIN_PASSWORD на сервере.", 503
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_hex(24)
+    if request.method == "POST":
+        f = request.form
+        if not secrets.compare_digest(f.get("csrf","").encode(), session["csrf"].encode()):
+            abort(403)
+        if not session.get("admin"):
+            if secrets.compare_digest(f.get("password","").encode(), password.encode()):
+                session.clear()
+                session.permanent = True
+                session["admin"] = True
+            else:
+                flash("Неверный пароль")
+            return redirect("/admin?tab="+tab)
+        if f["action"] == "logout":
+            session.clear()
+            return redirect("/admin")
+        try:
+            with database() as db:
+                db.execute("BEGIN IMMEDIATE")
+                if f["action"] in ("link","unlink"):
+                    controls.owner_action(db,f["action"],f.get("uid"))
+                elif f["action"] == "order":
+                    orders.transition(db,int(f["number"]),f["status"])
+                elif f["action"] == "theme":
+                    manager = f["manager"].strip().lstrip("@")
+                    if not (re.fullmatch(r"\w{5,32}",manager,re.ASCII) and
+                            re.fullmatch("#[0-9a-fA-F]{6}", f["accent"]) and f["columns"] in ("3","4","5")):
+                        raise ValueError("Проверьте цвет, сетку и имя менеджера")
+                    save(db,"theme",dict(winter="winter" in f,snow="snow" in f,manager=manager,
+                         title=f["title"].strip()[:50] or DEFAULTS["title"], announcement=f["announcement"].strip()[:100],
+                         accent=f["accent"], columns=int(f["columns"])))
+                elif f["action"] == "product":
+                    pid = int(f["id"])
+                    row = db.execute("SELECT data FROM products WHERE id=?",(pid,)).fetchone()
+                    if not row:
+                        abort(404)
+                    p = json.loads(row[0])
+                    if revision(p)!=f.get("revision"):
+                        raise ValueError("Товар уже изменён. Проверьте актуальные остатки перед сохранением.")
+                    if not f["name"].strip() or f["category"] not in CATEGORIES or not 0<int(f["price"])<10**8:
+                        raise ValueError("Проверьте название, категорию и цену")
+                    variants=parse_stock(f["stock"])
+                    orders.check_returns(db,pid,variants)
+                    body=f["description"].replace("\r\n","\n").strip()
+                    auto=p.get("auto",False) and body==p["description"].strip()
+                    if len(f["name"].strip())>100 or len(body)>4000:
+                        raise ValueError("Название до 100 символов, описание до 4000.")
+                    p.update(name=f["name"].strip(), price=int(f["price"]), category=f["category"],
+                             description=body, variants=variants,
+                             featured="featured" in f, hidden="hidden" in f, auto=auto)
+                    if auto:
+                        p["description"]=description(p)
+                    db.execute("UPDATE products SET data=? WHERE id=?", (json.dumps(p),pid))
+                else:
+                    abort(400)
+            flash("Сохранено")
+        except ValueError as exc:
+            flash(str(exc))
+        target={"theme":"appearance","product":"stock","link":"access","unlink":"access"}.get(f["action"],"orders")
+        return redirect("/admin?tab="+target)
+    with database() as db:
+        state=request.args.get("state")
+        if state not in orders.STATES:
+            state=None
+        before=request.args.get("before",2**62,type=int)
+        history=orders.recent(db,state,max(0,min(before,2**62))) if session.get("admin") else []
+        pending=read(db,"owner_request") if session.get("admin") else None
+        if pending and (pending["expires"]<=time.time() or pending["name"]!=controls.OWNER):
+            pending=None
+        return render_template("studio.html", theme=read(db,"theme",DEFAULTS), cats=CATEGORIES,
+                               pending=pending, linked=read(db,"owner_id") if session.get("admin") else None,
+                               owner=controls.OWNER, tab=tab, admins=bot.ADMINS,
+                               history=history, states=orders.STATES, steps=orders.NEXT,
+                               revision=revision, state=state,
+                               products=catalog(db, True) if session.get("admin") else [], stock_text=stock_text)
+
+
+if __name__ == "__main__":
+    app.run()

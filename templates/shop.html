@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Secret Stuff — магазин</title>
+<link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+<meta name="theme-color" content="{{'#081b36' if theme.winter else '#eaf3ff'}}">
+<script>const acceptOrders={{accept_orders|tojson}}</script>
+<link rel="stylesheet" href="/static/glass.css">
+<style>:root{--accent:{{theme.accent}};--cols:{{theme.columns}}}</style>
+<link rel="stylesheet" href="/static/polar.css"></head>
+<body class="{{'winter' if theme.winter else ''}} {{'home' if not cat and not pid else 'inside'}}">
+<svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
+<symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+<symbol id="heart" viewBox="0 0 24 24"><path d="M12 21 3 12C-3 4 7-1 12 6 17-1 27 4 21 12Z"/></symbol>
+<symbol id="bag" viewBox="0 0 24 24"><path d="M4 7h16l1 14H3zM8 9V6a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="menu" viewBox="0 0 24 24"><path d="M3 8h18M3 16h18"/></symbol>
+</svg>
+{% if theme.winter %}<canvas id="land"></canvas>{% if theme.snow %}<div id="snow"></div>{% endif %}{% endif %}
+<header class="glass">
+<button id="browse" aria-label="Меню"><svg><use href="#menu"/></svg><span>Каталог</span></button>
+<a class="brand" href="/"><img src="/static/secret.svg" alt="Secret Stuff"></a>
+<nav>
+<button id="find" aria-label="Поиск"><svg><use href="#search"/></svg></button>
+<a href="/favorites" aria-label="Избранное"><svg><use href="#heart"/></svg><small id="likes"></small></a>
+<a href="/cart" aria-label="Корзина"><svg><use href="#bag"/></svg><small id="qty"></small></a>
+</nav></header>
+<main>
+{% if not cat and not pid %}
+<div class="hero"><img class="wordmark" src="/static/{{'secret-ice.svg' if theme.winter else 'secret.svg'}}" alt="Secret Stuff">
+<button class="reel" onclick="openFeed()"><svg viewBox="0 0 24 24"><rect x="7" y="4" width="13" height="17" rx="3"/><path d="M4 17V7M12 10l4 2.5-4 2.5Z"/></svg>Листать дроп <span>↗</span></button></div>
+{% endif %}
+{% if theme.announcement %}<aside>{{theme.announcement}}</aside>{% endif %}
+<div id="content"></div>
+<footer><a href="https://t.me/{{theme.manager}}">Менеджер ↗</a><a href="https://t.me/+EJOQrWRWt3ZkNGQy">Telegram</a><a href="https://www.tiktok.com/@tg.secret_stuff_ru">TikTok</a><a href="https://www.instagram.com/secret_stuff_ru/">Instagram</a></footer>
+</main>
+<dialog id="panel" class="glass"></dialog>
+<div id="toast" role="status"></div>
+<script>const products={{products|tojson}}, cats={{cats|tojson}}, theme={{theme|tojson}}, page={{cat|tojson}}, pid={{pid|tojson}};</script>
+<script src="/static/winter.js"></script><script src="/static/experience.js"></script><script src="/static/store.js"></script>
+</body></html>
+

@@ -1,0 +1,35 @@
+body{background:radial-gradient(ellipse at top left,#b4ddff,transparent 62%),linear-gradient(145deg,#d9e8ff,#f6f4ff) fixed}
+.studio{padding:clamp(14px,4vw,30px);margin:0 auto;max-width:740px}
+.word{width:175px;margin:22px auto 28px}
+.studio-nav,.status,.stepper,summary,.addition{display:flex;align-items:center;gap:6px}
+.studio-nav{position:sticky;top:8px;z-index:1;background:#f0f6ffec;border-radius:22px;padding:5px;box-shadow:0 3px 20px #21396615}
+.studio-nav a,.status a{flex:1;text-align:center;padding:12px 4px;border-radius:17px;font-size:14px;font-weight:600}
+.studio-nav [aria-current],.status .active{background:#143c85;color:#fff}
+.status{flex-wrap:wrap}
+.status a{flex:none;background:#fff9;padding:9px 12px;font-size:13px}
+.studio p{font-size:14px}
+.studio p[role=status]{padding:14px;background:#eafaff;border-radius:14px;font-weight:600}
+.studio button:not(.primary){padding:10px 14px;background:#ffffffa0;font-weight:600}
+.studio button.danger,button[value=cancel]{color:#b82740;background:#ffedf0}
+details{background:#ffffff82;border-radius:18px;margin:8px 0}
+details[open]{padding-bottom:15px}
+details form,details p{margin:10px 14px}
+summary{padding:10px;border:0;overflow-wrap:anywhere;gap:12px;font-size:14px;cursor:pointer}
+summary:after{content:'＋';margin-left:auto}
+details[open] summary:after{content:'−'}
+summary img{width:56px;height:56px;object-fit:cover;border-radius:13px;flex:none}
+summary b{display:inline-block;margin-top:5px}
+.studio label{font-weight:600}
+.studio input,.studio textarea,.studio select{font-weight:400}
+input[type=checkbox]{width:21px;height:21px;vertical-align:middle;accent-color:#175bd4}
+.studio [hidden]{display:none!important}
+.stepper{margin:8px 0}
+.stepper span{flex:1;font-weight:600;overflow-wrap:anywhere;min-width:0}
+.studio .stepper input{margin:0;width:66px;padding:5px;text-align:center;appearance:textfield}
+.stepper input::-webkit-inner-spin-button{appearance:none}
+.studio .stepper button{width:40px;height:40px;background:#e2ecfb;padding:0;font-size:20px}
+.addition{flex-wrap:wrap;margin:18px 0}
+.addition select{flex:1;min-width:95px;margin:0}
+.addition button{width:100%;color:var(--accent)}
+.addition small{color:#a52745}
+@media(max-width:430px){.studio-nav{gap:1px}.studio-nav a{font-size:12px}.stepper{gap:4px}.studio .stepper button{width:34px}.studio .stepper input{max-width:55px}details form{margin:8px}.stepper span{font-size:13px}}

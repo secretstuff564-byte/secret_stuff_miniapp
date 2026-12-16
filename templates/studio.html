@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Secret Stuff · Управление</title><link rel="stylesheet" href="/static/glass.css"><link rel="stylesheet" href="/static/studio.css"></head>
+<body><main>
+{% macro token() %}<input type="hidden" name="csrf" value="{{session.csrf}}">{% endmacro %}
+<section class="studio glass">
+<div class="line"><a href="/">← В магазин</a>
+{% if session.admin %}<form method="post">{{token()}}<button name="action" value="logout">Выйти</button></form>{% endif %}</div>
+<img class="word" src="/static/secret.svg" alt="Secret Stuff">
+{% for message in get_flashed_messages() %}<p role="status">{{message}}</p>{% endfor %}
+{% if not session.admin %}
+<form method="post">{{token()}}<label>Пароль<input type="password" name="password" required autocomplete="current-password"></label><button class="primary">Войти</button></form>
+{% else %}
+<nav class="studio-nav">{% for k,v in [('orders','Заказы'),('stock','Товары'),('appearance','Вид'),('access','Доступ')] %}<a href="?tab={{k}}" {% if tab==k %}aria-current="page"{% endif %}>{{v}}</a>{% endfor %}</nav>
+{% if tab=='access' %}
+<h2>Администратор Telegram</h2>
+{% if linked %}
+<p>Подключён аккаунт с ID <b>{{linked}}</b>. Доступ сохранится при смене никнейма.</p>
+<form method="post" onsubmit="return confirm('Отвязать этот Telegram ID от магазина?')">{{token()}}<input type="hidden" name="uid" value="{{linked}}"><button class="danger" name="action" value="unlink">Отвязать аккаунт</button></form>
+{% elif pending %}
+<p>Заявка от <b>@{{pending.name}}</b></p>
+<p>Сверьте ID с номером, который показал бот. Подключайте только свой аккаунт.</p>
+<h2>{{pending.uid}}</h2>
+<form method="post">{{token()}}<input type="hidden" name="uid" value="{{pending.uid}}"><button class="primary" name="action" value="link">Подтвердить @{{pending.name}}</button></form>
+{% else %}
+<p>Откройте бота с аккаунта @{{owner}} и нажмите «Начать». Затем обновите этот раздел.</p>
+<a class="primary" href="?tab=access">Проверить заявку</a>
+{% endif %}
+{% if admins %}<p>Отдельный доступ через настройки сервера сохраняют ID {{admins|sort|join(', ')}}.</p>{% endif %}
+{% elif tab=='orders' %}
+<section id="orders">
+<h2>Заказы</h2>
+<div class="status"><a href="/admin" class="{{'active' if not state}}">Все</a>{% for k,v in states.items() %}<a href="?state={{k}}" class="{{'active' if state==k}}">{{v}}</a>{% endfor %}</div>
+<p>Сверьте номер с сообщением покупателя. Подтверждение списывает остатки, отмена до отправки возвращает их.</p>
+{% for o in history %}
+<details><summary>№{{o.number}} · {{o.total}} ₽ · {{o.title}} · {{o.date}}</summary>
+{% for item in o['items'] %}<p>{{item.name}} · {{item.color}} / {{item.size}} × {{item.quantity}} · {{item.price*item.quantity}} ₽</p>{% endfor %}
+<form method="post" onsubmit="return confirm('Изменить статус заказа №{{o.number}}?')">{{token()}}
+<input type="hidden" name="action" value="order"><input type="hidden" name="number" value="{{o.number}}">
+{% for k in steps.get(o.status,[]) %}<button class="primary" name="status" value="{{k}}">{{dict(accepted='Подтвердить',sent='Передать в доставку',done='Завершить',cancel='Отменить заказ')[k]}}</button>{% endfor %}</form>
+</details>
+{% else %}<p>Заявок пока нет.</p>{% endfor %}
+{% if history|length==30 %}<a href="?before={{history[-1].number}}&state={{state or ''}}#orders">Ранее →</a>{% endif %}
+</section>
+{% elif tab=='appearance' %}
+<h2 id="appearance">Оформление</h2>
+<form method="post">{{token()}}
+<label>Заголовок главной<input name="title" value="{{theme.title}}" maxlength="50"></label>
+<label>Объявление<input name="announcement" value="{{theme.announcement}}" maxlength="100" placeholder="Например, бесплатная доставка до 31 декабря"></label>
+<label><input type="checkbox" name="winter" {{'checked' if theme.winter}}> Зимнее оформление</label>
+<label><input type="checkbox" name="snow" {{'checked' if theme.snow}}> Снег зимой</label>
+<label>Цвет кнопок<input type="color" name="accent" value="{{theme.accent}}"></label>
+<label>Карточек в ряд на компьютере<select name="columns">{% for n in [3,4,5] %}<option {{'selected' if n==theme.columns}}>{{n}}</option>{% endfor %}</select></label>
+<label>Менеджер Telegram<input name="manager" required value="{{theme.manager}}"></label>
+<button class="primary" name="action" value="theme">Сохранить оформление</button>
+</form>
+{% elif tab=='stock' %}
+<h2 id="stock">Каталог · {{products|length}}</h2>
+<input type="search" placeholder="Найти по названию или номеру" oninput="document.querySelectorAll('#stock ~ details').forEach(d=>d.hidden=!d.querySelector('summary').textContent.toLowerCase().includes(this.value.toLowerCase()))">
+{% for p in products %}
+<details class="product"><summary><img loading="lazy" alt="" src="{{p.images[0]}}"><span>№{{p.id}} · {{p.name}}<br><b>{{p.price}} ₽</b> {{' · Скрыт' if p.hidden}}</span></summary>
+<form method="post">{{token()}}<input type="hidden" name="id" value="{{p.id}}">
+<input type="hidden" name="revision" value="{{revision(p)}}">
+<label>Название<input name="name" required value="{{p.name}}"></label>
+<label>Цена<input name="price" type="number" required min="1" value="{{p.price}}"></label>
+<label>Категория<select name="category">{% for k,v in cats.items() %}<option value="{{k}}" {{'selected' if p.category==k}}>{{v}}</option>{% endfor %}</select></label>
+<label>Описание<textarea rows="4" name="description">{{p.description}}</textarea></label>
+<h4>Цвета и остатки</h4>
+<div class="variants"></div>
+<label class="source">Остатки<textarea rows="4" name="stock" required>{{stock_text(p)}}</textarea></label>
+<label><input name="featured" type="checkbox" {{'checked' if p.featured}}> На главной</label>
+<label><input name="hidden" type="checkbox" {{'checked' if p.hidden}}> Скрыть из продажи</label>
+<button class="primary" name="action" value="product">Сохранить товар</button>
+</form></details>
+{% endfor %}
+<script src="/static/studio.js"></script>
+{% endif %}
+{% endif %}</section></main></body></html>
